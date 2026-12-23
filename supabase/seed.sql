@@ -1,0 +1,1 @@
+-- Demo records are isolated in browser storage.

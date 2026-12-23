@@ -18,7 +18,11 @@ Choose Add notes or View notes on a card or course page. Save updates the course
 
 ## Hosted Supabase
 
-For existing projects apply the new migration `20261223000200_course_materials.sql` before updating the frontend. Locally use `npx supabase migration up --local`.
+For daily study emails follow [the reminder setup guide](docs/REMINDERS.md). Delivery is optional. Apply the reminder migration even if delivery stays off.
+
+Before deploying the frontend, apply pending migrations in order. If course notes are already deployed, apply onboarding then daily reminders, skipping any already applied. Locally use `npx supabase migration up --local`.
+
+Signup collects a display name. Login still uses email and password. New and existing accounts see the welcome steps until they finish once. Settings at /settings updates the greeting, learning focus, daily goal and default study log duration. The browser demo skips onboarding.
 
 1. Enable email and password authentication in Supabase and configure confirmation email delivery. Set the site URL to your deployed HTTPS origin and allow the root and /reset callback URLs.
 2. Build with `npm ci` and `npm run build` using the hosted project variables below. Publish `dist`. Rewrite non-file requests to /index.html so direct links and refreshes work.

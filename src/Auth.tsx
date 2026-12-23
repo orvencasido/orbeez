@@ -1,10 +1,12 @@
+import { LoadingScreen } from "./Skeleton";
+import { AppIcon } from "./AppIcon";
 import { useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { db } from "./data";
 import type { Session } from "@supabase/supabase-js";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 const pages = new Map([
   ["/sign-in", "Sign in"],
   ["/sign-up", "Sign up"],
@@ -14,7 +16,7 @@ const pages = new Map([
 export function Brand() {
   return (
     <strong className="brand">
-      <i />
+      <AppIcon />
       Orbeez
     </strong>
   );
@@ -26,10 +28,11 @@ const schema = z.object({
 export function Auth({
   children,
 }: {
-  children: (id: string, name: string) => ReactNode;
+  children: (id: string, email: string) => ReactNode;
 }) {
   const [session, set] = useState<Session | null>();
   const { pathname, state } = useLocation();
+  const navigate = useNavigate();
   const mode = pages.get(pathname);
   const [message, show] = useState("");
   const reset = mode === "Reset password",
@@ -43,6 +46,9 @@ export function Auth({
   } = useForm({
     resolver: zodResolver(
       schema.extend({
+        full_name: signup
+          ? z.string().trim().min(1, "Enter your name.").max(80)
+          : z.string(),
         email: reset ? z.string() : schema.shape.email,
         password: forgot
           ? z.string()
@@ -51,12 +57,12 @@ export function Auth({
             : z.string().min(1),
       }),
     ),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: "", password: "", full_name: "" },
   });
   useEffect(() => {
     clear();
-    show("");
-  }, [pathname, clear]);
+    show(pathname === "/sign-in" ? (state?.notice ?? "") : "");
+  }, [pathname, clear, state]);
   useEffect(() => {
     if (!db) return;
     const { data } = db.auth.onAuthStateChange((event, s) => {
@@ -74,16 +80,12 @@ export function Auth({
         </p>
       </main>
     );
-  if (!db) return children("demo", "Orven");
-  if (session === undefined)
-    return <p role="status">Opening your workspace…</p>;
-  if (session && mode && !reset)
+  if (!db) return children("demo", "");
+  if (session === undefined) return <LoadingScreen />;
+  if (session && mode && !reset && !(signup && isSubmitting))
     return <Navigate replace to={state?.from || "/"} />;
-  if (session && !reset)
-    return children(
-      session.user.id,
-      session.user.email?.split("@")[0] || "Learner",
-    );
+  if (session && !mode)
+    return children(session.user.id, session.user.email || "");
   if (!mode)
     return <Navigate replace to="/sign-in" state={{ from: pathname }} />;
   return (
@@ -91,46 +93,66 @@ export function Auth({
       <Brand />
       <form
         className="panel stack auth-panel"
-        onSubmit={handleSubmit(async ({ email, password }) => {
+        onSubmit={handleSubmit(async ({ email, password, full_name }) => {
           const auth = db!.auth;
           try {
+            if (signup) {
+              const { data, error } = await auth.signUp({
+                email,
+                password,
+                options: {
+                  emailRedirectTo: location.origin,
+                  data: { full_name },
+                },
+              });
+              if (error) return show(error.message);
+              // Supabase starts a session when email confirmation is disabled.
+              if (data.session) {
+                const result = await auth.signOut({ scope: "local" });
+                if (result.error) return show(result.error.message);
+              }
+              clear();
+              navigate("/sign-in", {
+                replace: true,
+                state: {
+                  from: state?.from,
+                  notice: data.session
+                    ? "Account created. Sign in to continue."
+                    : "Check your email to confirm your account before signing in.",
+                },
+              });
+              return;
+            }
             const { error } = reset
               ? await auth.updateUser({ password })
               : forgot
                 ? await auth.resetPasswordForEmail(email, {
                     redirectTo: location.origin + "/reset",
                   })
-                : signup
-                  ? await auth.signUp({
-                      email,
-                      password,
-                      options: { emailRedirectTo: location.origin },
-                    })
-                  : await auth.signInWithPassword({ email, password });
+                : await auth.signInWithPassword({ email, password });
             if (error) show(error.message);
             else if (reset) {
               history.replaceState(null, "", "/");
               location.reload();
-            } else if (forgot || signup)
-              show("Check your email for a link to continue.");
+            } else if (forgot) show("Check your email for a link to continue.");
           } catch {
             show("Unable to connect. Please try again.");
           }
         })}
       >
-        <div>
-          <small>Your learning space</small>
-          <h1>{mode}</h1>
-          <p>
-            {signup
-              ? "Create an account to keep your courses and notes in sync."
-              : forgot
-                ? "Enter your email to receive a password reset link."
-                : reset
-                  ? "Choose a new password for your account."
-                  : "Welcome back. Pick up where you left off."}
-          </p>
-        </div>
+        <h1>{mode}</h1>
+        {signup && (
+          <label>
+            Name
+            <input
+              type="text"
+              autoComplete="name"
+              maxLength={80}
+              {...register("full_name")}
+            />
+            {errors.full_name?.message}
+          </label>
+        )}
         {reset ? null : (
           <label>
             Email
@@ -152,7 +174,9 @@ export function Auth({
           </label>
         )}
         {(signup || reset) && <p>Use at least 8 characters.</p>}
-        <button disabled={isSubmitting}>{mode}</button>
+        <button aria-busy={isSubmitting} disabled={isSubmitting}>
+          {forgot ? "Send reset link" : mode}
+        </button>
         {message && <span role="status">{message}</span>}
         {mode === "Sign in" && (
           <Link to="/forgot-password" state={state}>

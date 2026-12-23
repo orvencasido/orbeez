@@ -9,7 +9,7 @@ test("study workflow", async ({ page }) => {
     await button("Save");
     await expect(page.getByRole("dialog")).toBeHidden();
   };
-  await page.goto("http://localhost:5173/");
+  await page.goto(process.env.ORBEEZ_DEMO_URL || "http://localhost:5173/");
   await expect(page.getByText("Demo workspace").first()).toBeVisible();
   await page.getByRole("link", { name: "My courses" }).click();
   await add("New course", "Cloud foundations");

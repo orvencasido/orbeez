@@ -33,6 +33,7 @@ import {
   ChevronRight,
   Menu,
   GraduationCap,
+  Settings,
 } from "lucide-react";
 import { courseLink } from "./data";
 import {
@@ -55,30 +56,51 @@ import {
   type Change,
 } from "./data";
 import { Brand } from "./Auth";
+import { LoadingScreen } from "./Skeleton";
+import { useProfile, type Profile } from "./profile";
+import { Preferences } from "./Preferences";
 import { Editor, type Edit } from "./Editor";
 const links = [
   ["/", LayoutDashboard, "Dashboard"],
   ["/courses", BookOpen, "My courses"],
   ["/objectives", Target, "Objectives"],
   ["/sessions", Clock3, "Study log"],
+  ["/settings", Settings, "Settings"],
 ] as const;
 const Context = createContext<{
   w: Workspace;
   edit: (e: Edit) => void;
   write: (c: Change) => void;
+  busy: (table: Change["table"], id: string) => boolean;
 }>(null!);
 const useStudy = () => useContext(Context);
-export function App({ id, name }: { id: string; name: string }) {
+export function App({ id, email }: { id: string; email: string }) {
+  const { profile, update } = useProfile(id);
+  const settings = profile.data && (
+    <Preferences
+      profile={profile.data}
+      email={email}
+      pending={update.isPending}
+      error={update.error?.message}
+      save={update.mutateAsync}
+    />
+  );
+  const name = profile.data?.full_name.trim() || "Learner";
   const client = useQueryClient(),
     key = ["workspace", id];
   const {
     data: w,
     error,
     refetch,
-  } = useQuery({ queryKey: key, queryFn: load });
+  } = useQuery({
+    queryKey: key,
+    queryFn: load,
+    enabled: !!profile.data?.onboarded,
+  });
   const [editor, edit] = useState<Edit>(),
     [collapsed, collapse] = useState(false);
   const [notice, setNotice] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
   const path = useLocation().pathname;
   useEffect(() => {
@@ -97,21 +119,26 @@ export function App({ id, name }: { id: string; name: string }) {
       setNotice("Saved");
     },
   });
-  if (error)
+  if (profile.error && !profile.isFetching)
+    return (
+      <div className="auth">
+        Could not load your profile. {profile.error.message}
+        <button onClick={() => profile.refetch()}>Retry</button>
+      </div>
+    );
+  if (!profile.data) return <LoadingScreen />;
+  if (!profile.data.onboarded) return settings;
+  if (error && !w)
     return (
       <div className="auth">
         Could not load your workspace. {error.message}
         <button onClick={() => refetch()}>Retry</button>
       </div>
     );
-  if (!w)
-    return (
-      <div className="auth animate-pulse">Loading your learning plan…</div>
-    );
+  if (!w) return <LoadingScreen />;
   const nav = (
     <>
       <Brand />
-      <small>Workspace</small>
       {links.map(([to, Icon, label]) => (
         <NavLink
           key={to}
@@ -133,8 +160,12 @@ export function App({ id, name }: { id: string; name: string }) {
           <button
             className="plain"
             title="Sign out"
+            aria-busy={signingOut}
+            disabled={signingOut}
             onClick={async () => {
+              setSigningOut(true);
               const { error } = await db!.auth.signOut();
+              setSigningOut(false);
               if (error) setNotice(error.message);
               else client.clear();
             }}
@@ -155,6 +186,11 @@ export function App({ id, name }: { id: string; name: string }) {
           edit(e);
         },
         write: (c) => mutation.mutate(c),
+        busy: (table, id) =>
+          !editor &&
+          mutation.isPending &&
+          mutation.variables.table === table &&
+          mutation.variables.id === id,
       }}
     >
       <div className={"shell " + (collapsed ? "compact" : "")}>
@@ -184,19 +220,31 @@ export function App({ id, name }: { id: string; name: string }) {
             >
               <Menu />
             </button>
-            <b>{links.find(([to]) => path === to)?.[2] || "Course details"}</b>
+            {path === "/" && <b>Dashboard</b>}
             <span className="grow" />
             {!db && <em>Demo</em>}
             <b className="row">
               <Flame color="#bc803e" />
               {streak(w.learning_sessions)} days
             </b>
-            <strong className="avatar">{name[0].toUpperCase()}</strong>
+            <Link
+              className="avatar"
+              aria-label="Profile settings"
+              to="/settings"
+            >
+              {Array.from(name)[0].toUpperCase()}
+            </Link>
           </header>
           <main>
+            {error && (
+              <button role="alert" onClick={() => refetch()}>
+                Couldn't refresh. Retry
+              </button>
+            )}
             <fieldset disabled={mutation.isPending}>
               <Routes>
-                <Route path="/" element={<Home name={name} />} />
+                <Route path="/" element={<Home profile={profile.data} />} />
+                <Route path="/settings" element={settings} />
                 <Route path="/courses" element={<Courses />} />
                 <Route path="/courses/:id" element={<Detail />} />
                 <Route path="/objectives" element={<Objectives />} />
@@ -209,6 +257,7 @@ export function App({ id, name }: { id: string; name: string }) {
       </div>
       {editor ? (
         <Editor
+          sessionMinutes={profile.data.session_minutes}
           edit={editor}
           w={w}
           close={() => edit(undefined)}
@@ -241,7 +290,7 @@ function Title({
 }) {
   const { edit } = useStudy();
   return (
-    <div className="row between mb-7">
+    <div className="page-heading">
       <h1>{children}</h1>
       <button onClick={() => edit(action)}>
         <Plus />
@@ -250,7 +299,7 @@ function Title({
     </div>
   );
 }
-function Home({ name }: { name: string }) {
+function Home({ profile }: { profile: Profile }) {
   const { w } = useStudy();
   const recent = [...w.learning_sessions].sort((a, b) =>
     b.studied_on.localeCompare(a.studied_on),
@@ -279,8 +328,21 @@ function Home({ name }: { name: string }) {
         })}
       </small>
       <Title action={{ kind: "session" }} label="Log time">
-        Hello, {name[0].toUpperCase() + name.slice(1)}
+        Hello, {profile.full_name.trim() || "Learner"}
       </Title>
+      <section className="goal">
+        <div className="row between flex-wrap">
+          <b>{profile.learning_focus || "Daily study goal"}</b>
+          <span>
+            {chart[6].minutes} / {profile.daily_minutes} min today
+          </span>
+        </div>
+        <progress
+          aria-label="Daily study goal"
+          value={Math.min(chart[6].minutes, profile.daily_minutes)}
+          max={profile.daily_minutes}
+        />
+      </section>
       <div className="stats">
         {(
           [
@@ -314,14 +376,13 @@ function Home({ name }: { name: string }) {
       <div className="dashboard">
         <div className="stack">
           <section className="hero">
-            <small>Continue learning</small>
             {next ? (
               <CourseCard c={next} hero />
             ) : (
               <>
-                <h2>Start your learning journey</h2>
+                <h2>No active courses</h2>
                 <Link className="btn" to="/courses">
-                  Explore my courses <ArrowRight />
+                  View courses <ArrowRight />
                 </Link>
               </>
             )}
@@ -405,14 +466,14 @@ function CourseTools({ c }: { c: Course }) {
 function CourseCard({ c, hero = false }: { c: Course; hero?: boolean }) {
   const { w } = useStudy(),
     { percent, done, lessons } = curriculum(w, c.id);
+  const subtitle = [c.provider, lessons.find((l) => !l.done)?.title]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="stack">
       <div>
         <h2>{c.title}</h2>
-        <p>
-          {c.provider} {c.provider && "· "}
-          {lessons.find((l) => !l.done)?.title || c.status}
-        </p>
+        {subtitle && <p>{subtitle}</p>}
       </div>
       <div>
         <div className="row between">
@@ -431,7 +492,7 @@ function CourseCard({ c, hero = false }: { c: Course; hero?: boolean }) {
   );
 }
 function Courses() {
-  const { w } = useStudy(),
+  const { w, busy } = useStudy(),
     [search, set] = useState("");
   const results = w.courses.filter((c) =>
     (c.title + " " + c.provider + " " + c.status)
@@ -445,27 +506,30 @@ function Courses() {
       </Title>
       <input
         type="search"
-        placeholder="Search courses, providers or status"
+        placeholder="Search courses"
+        title="Search by course, provider or status"
         aria-label="Search courses"
         value={search}
         onChange={(e) => set(e.target.value)}
       />
       <div className="cards mt-5">
         {results.map((c) => (
-          <section className="panel" key={c.id}>
+          <section
+            className="panel"
+            key={c.id}
+            aria-busy={busy("courses", c.id)}
+          >
             <em>{c.status}</em>
             <CourseCard c={c} />
           </section>
         ))}
-        {!results.length && (
-          <p>{search ? "No matches." : "Add your first course to begin."}</p>
-        )}
+        {!results.length && <p>{search ? "No matches." : "No courses yet."}</p>}
       </div>
     </>
   );
 }
 function Detail() {
-  const { w, edit, write } = useStudy(),
+  const { w, edit, write, busy } = useStudy(),
     { id } = useParams(),
     go = useNavigate();
   const c = w.courses.find((c) => c.id === id);
@@ -478,10 +542,8 @@ function Detail() {
         {c.title}
       </Title>
       <section className="panel stack">
-        <b>
-          {c.provider} · {c.status}
-        </b>
-        <p>{c.description}</p>
+        <b>{[c.provider, c.status].filter(Boolean).join(" · ")}</b>
+        {c.description && <p>{c.description}</p>}
         <CourseTools c={c} />
         <p>
           {done}/{lessons.length} lessons ·{" "}
@@ -515,9 +577,13 @@ function Detail() {
           </button>
         </div>
       </section>
-      {!modules.length && <p>Add a module to organize your lessons.</p>}
+      {!modules.length && <p>No modules yet.</p>}
       {modules.map((m) => (
-        <section key={m.id} className="panel">
+        <section
+          key={m.id}
+          className="panel"
+          aria-busy={busy("course_modules", m.id)}
+        >
           <div className="row between">
             <h2>{m.title}</h2>
             <Remove
@@ -527,7 +593,11 @@ function Detail() {
           {lessons
             .filter((l) => l.module_id === m.id)
             .map((l) => (
-              <div key={l.id} className="line">
+              <div
+                key={l.id}
+                className="line"
+                aria-busy={busy("lessons", l.id)}
+              >
                 <label>
                   <input
                     type="checkbox"
@@ -572,95 +642,122 @@ function Remove({ onClick }: { onClick: () => void }) {
   );
 }
 function Objectives({ today, course }: { today?: boolean; course?: string }) {
-  const { w, edit, write } = useStudy();
+  const { w, edit, write, busy } = useStudy();
+  const standalone = !today && !course;
   const items = w.learning_objectives
     .filter(
       (o) => (!today || o.due === day()) && (!course || course === o.course_id),
     )
     .sort((a, b) => a.due.localeCompare(b.due));
   return (
-    <section className="panel">
-      <div className="row between">
-        <h2>{today ? "Today’s objectives" : "Objectives"}</h2>
-        <button
-          className="plain"
-          aria-label="Add objective"
-          onClick={() => edit({ kind: "objective", parent: course })}
-        >
-          <Plus />
-        </button>
-      </div>
-      {!items.length && (
-        <p className="my-5">Add an objective to plan your study.</p>
+    <>
+      {standalone && (
+        <Title action={{ kind: "objective" }} label="Add objective">
+          Objectives
+        </Title>
       )}
-      {items.map((o) => (
-        <div key={o.id} className="line">
-          <label>
-            <input
-              type="checkbox"
-              checked={o.done}
-              onChange={() =>
-                write({
-                  table: "learning_objectives",
-                  id: o.id,
-                  values: { done: !o.done },
-                })
-              }
-            />
-            <span>
-              {o.title}
-              <p>
-                {!today && o.due + " "}
-                {w.courses.find((c) => c.id === o.course_id)?.title}
-              </p>
-            </span>
-          </label>
-          {!today && (
-            <Remove
-              onClick={() => write({ table: "learning_objectives", id: o.id })}
-            />
-          )}
-        </div>
-      ))}
-      {today && (
-        <Link className="row mt-4" to="/objectives">
-          All objectives <ChevronRight />
-        </Link>
-      )}
-    </section>
+      <section className="panel">
+        {!standalone && (
+          <div className="row between">
+            <h2>{today ? "Today’s objectives" : "Objectives"}</h2>
+            <button
+              className="plain"
+              aria-label="Add objective"
+              onClick={() => edit({ kind: "objective", parent: course })}
+            >
+              <Plus />
+            </button>
+          </div>
+        )}
+        {!items.length && (
+          <p className="empty">
+            {today ? "Nothing due today." : "No objectives yet."}
+          </p>
+        )}
+        {items.map((o) => (
+          <div
+            key={o.id}
+            className="line"
+            aria-busy={busy("learning_objectives", o.id)}
+          >
+            <label>
+              <input
+                type="checkbox"
+                checked={o.done}
+                onChange={() =>
+                  write({
+                    table: "learning_objectives",
+                    id: o.id,
+                    values: { done: !o.done },
+                  })
+                }
+              />
+              <span>
+                {o.title}
+                <p>
+                  {!today && o.due + " "}
+                  {w.courses.find((c) => c.id === o.course_id)?.title}
+                </p>
+              </span>
+            </label>
+            {!today && (
+              <Remove
+                onClick={() =>
+                  write({ table: "learning_objectives", id: o.id })
+                }
+              />
+            )}
+          </div>
+        ))}
+        {today && (
+          <Link className="row mt-4" to="/objectives">
+            All objectives <ChevronRight />
+          </Link>
+        )}
+      </section>
+    </>
   );
 }
 function Sessions({ short }: { short?: boolean }) {
-  const { w, edit, write } = useStudy();
+  const { w, edit, write, busy } = useStudy();
   const list = [...w.learning_sessions]
     .sort((a, b) => b.studied_on.localeCompare(a.studied_on))
     .slice(0, short ? 3 : undefined);
   return (
-    <section className="panel">
-      <div className="row between">
-        <h2>{short ? "Recent sessions" : "Study log"}</h2>
-        {short ? (
-          <Link to="/sessions">View all</Link>
-        ) : (
-          <button onClick={() => edit({ kind: "session" })}>Log time</button>
-        )}
-      </div>
-      {!list.length && <p>Log your first study session to track time.</p>}
-      {list.map((s) => (
-        <div key={s.id} className="line">
-          <div>
-            {w.courses.find((c) => c.id === s.course_id)?.title ||
-              "Independent study"}
-            <p>{s.studied_on}</p>
+    <>
+      {!short && (
+        <Title action={{ kind: "session" }} label="Log time">
+          Study log
+        </Title>
+      )}
+      <section className="panel">
+        {short && (
+          <div className="row between">
+            <h2>Recent sessions</h2>
+            <Link to="/sessions">View all</Link>
           </div>
-          <em>{s.minutes} min</em>
-          {!short && (
-            <Remove
-              onClick={() => write({ table: "learning_sessions", id: s.id })}
-            />
-          )}
-        </div>
-      ))}
-    </section>
+        )}
+        {!list.length && <p className="empty">No sessions yet.</p>}
+        {list.map((s) => (
+          <div
+            key={s.id}
+            className="line"
+            aria-busy={busy("learning_sessions", s.id)}
+          >
+            <div>
+              {w.courses.find((c) => c.id === s.course_id)?.title ||
+                "Independent study"}
+              <p>{s.studied_on}</p>
+            </div>
+            <em>{s.minutes} min</em>
+            {!short && (
+              <Remove
+                onClick={() => write({ table: "learning_sessions", id: s.id })}
+              />
+            )}
+          </div>
+        ))}
+      </section>
+    </>
   );
 }

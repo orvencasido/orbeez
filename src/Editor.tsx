@@ -13,6 +13,7 @@ export type Edit = {
   parent?: string;
 };
 export function Editor({
+  sessionMinutes,
   edit: { kind, course, parent },
   close,
   save,
@@ -20,6 +21,7 @@ export function Editor({
   error,
   pending,
 }: {
+  sessionMinutes: number;
   edit: Edit;
   close: () => void;
   save: (c: Change) => void;
@@ -117,7 +119,7 @@ export function Editor({
               required
               min={1}
               max={1440}
-              defaultValue={25}
+              defaultValue={sessionMinutes}
             />
           </label>
         )}
@@ -164,7 +166,6 @@ export function Editor({
             <textarea
               name="notes"
               rows={kind === "notes" ? 12 : 3}
-              placeholder="Key ideas, questions, or where you left off…"
               defaultValue={course?.notes}
             />
           </label>
@@ -199,7 +200,9 @@ export function Editor({
           <Button variant="ghost" type="button" onClick={close}>
             Cancel
           </Button>
-          <Button disabled={pending}>{pending ? "Saving…" : "Save"}</Button>
+          <Button aria-busy={pending} disabled={pending}>
+            Save
+          </Button>
         </div>
       </form>
     </dialog>

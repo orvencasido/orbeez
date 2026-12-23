@@ -5,12 +5,11 @@ import { Auth } from "./Auth";
 import { App } from "./App";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/manrope";
-import "./style.css";
 const client = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>
-      <Auth>{(id, name) => <App key={id} id={id} name={name} />}</Auth>
+      <Auth>{(id, email) => <App key={id} id={id} email={email} />}</Auth>
     </BrowserRouter>
   </QueryClientProvider>,
 );
